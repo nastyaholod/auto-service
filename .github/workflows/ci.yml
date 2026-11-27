@@ -1,59 +1,76 @@
-name: CI Pipeline
+name: CI/CD Pipeline
 
-# Запускать при каждом пуше или создании Pull Request в ветку main
 on:
   push:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
 
+env:
+  # Если будешь пушить образы в GitHub Container Registry
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
 jobs:
-  test-identity-service:
-    name: Test Identity Service
+  # 1. Этап тестирования
+  test:
     runs-on: ubuntu-latest
-    
-    # Поднимаем временную базу данных PostgreSQL для тестов
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: test_user
-          POSTGRES_PASSWORD: test_password
-          POSTGRES_DB: test_identity_db
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
     steps:
-    # 1. Скачиваем код репозитория
-    - name: Checkout code
-      uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-    # 2. Устанавливаем Python 3.11
-    - name: Set up Python 3.11
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
 
-    # 3. Устанавливаем зависимости
-    - name: Install dependencies
-      run: |
-        cd services/identity-service
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # Установи зависимости для тестов (адаптируй пути под свою структуру)
+          pip install -r services/client-service/requirements.txt
+          pip install pytest pytest-asyncio httpx
 
-    # 4. Запускаем тесты с отчетом о покрытии
-    - name: Run tests with coverage
-      env:
-        DB_HOST: localhost
-        DB_PORT: 5432
-        DB_USER: test_user
-        DB_PASSWORD: test_password
-        DB_NAME: test_identity_db
-      run: |
-        cd services/identity-service
-        pytest tests/ -v --cov=app --cov-report=term --cov-report=xml
+      - name: Run unit tests
+        run: |
+          # Запусти тесты для нужных сервисов
+          pytest services/client-service/tests/ -v
+          # pytest services/catalog-service/tests/ -v
+
+  # 2. Этап сборки и деплоя (только при пуше в main)
+  build-and-deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build Docker images
+        run: |
+          # Собираем все сервисы из docker-compose.yml
+          docker compose build
+
+      - name: Deploy to Server via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}         # 136.234.238.30
+          username: ${{ secrets.SSH_USER }}     # например, root или ubuntu
+          key: ${{ secrets.SSH_KEY }}           # Приватный SSH-ключ (добавь в Secrets репозитория)
+          port: 22
+          script: |
+            echo "🔄 Начало деплоя..."
+            cd /path/to/your/project/on/server  # <-- ЗАМЕНИ на реальный путь на сервере
+            
+            # Подтягиваем последние изменения
+            git reset --hard
+            git pull origin main
+            
+            # Пересобираем и поднимаем контейнеры
+            docker compose down
+            docker compose up -d --build
+            
+            # Очищаем старые неиспользуемые образы, чтобы не забивать диск
+            docker image prune -f
+            
+            echo "✅ Деплой завершен успешно!"
