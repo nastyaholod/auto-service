@@ -1,0 +1,59 @@
+name: CI Pipeline
+
+# Запускать при каждом пуше или создании Pull Request в ветку main
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  test-identity-service:
+    name: Test Identity Service
+    runs-on: ubuntu-latest
+    
+    # Поднимаем временную базу данных PostgreSQL для тестов
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: test_identity_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+    # 1. Скачиваем код репозитория
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    # 2. Устанавливаем Python 3.11
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    # 3. Устанавливаем зависимости
+    - name: Install dependencies
+      run: |
+        cd services/identity-service
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+
+    # 4. Запускаем тесты с отчетом о покрытии
+    - name: Run tests with coverage
+      env:
+        DB_HOST: localhost
+        DB_PORT: 5432
+        DB_USER: test_user
+        DB_PASSWORD: test_password
+        DB_NAME: test_identity_db
+      run: |
+        cd services/identity-service
+        pytest tests/ -v --cov=app --cov-report=term --cov-report=xml
